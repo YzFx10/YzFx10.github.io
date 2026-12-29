@@ -6,7 +6,7 @@
 :root{--bg:#f6f2ff;--card:#fff;--ink:#24123a;--hi:#ffb000;--ok:#0c8f62;--line:#cbbde6;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#1a0d2c;--card:#2c1a47;--ink:#f6f2ff;--line:#56407c;color-scheme:dark}}
 :root[data-theme=dark]{--bg:#1a0d2c;--card:#2c1a47;--ink:#f6f2ff;--line:#56407c;color-scheme:dark}
-body{margin:0;background:var(--bg);color:var(--ink);font:18px Tajawal,sans-serif}
+body{margin:0;overflow-wrap:anywhere;background:var(--bg);color:var(--ink);font:18px Tajawal,sans-serif}
 main{max-width:480px;margin:auto;padding:16px;display:grid;gap:10px}
 h1,h2{font-family:Lalezar,Tajawal,sans-serif;font-weight:400;margin:4px 0}h1{font-size:40px}
 button,input,select{font:inherit;color:var(--ink);background:var(--card);border:2px solid var(--line);border-radius:12px;padding:12px;width:100%;box-sizing:border-box}
@@ -24,8 +24,8 @@ const fs=F.getFirestore(fb);
 const wrap=s=>({id:s.id,exists:s.exists(),data:()=>s.data()}),list=q=>({docs:q.docs.map(wrap)});
 const fdb={doc:p=>{const r=F.doc(fs,p);return{get:async()=>wrap(await F.getDoc(r)),set:v=>F.setDoc(r,v),update:v=>F.updateDoc(r,v),onSnapshot:(f,e)=>F.onSnapshot(r,s=>f(wrap(s)),e)}},
   collection:p=>{const r=F.collection(fs,p);return{get:async()=>list(await F.getDocs(r)),onSnapshot:(f,e)=>F.onSnapshot(r,q=>f(list(q)),e)}}};
-const gem=I.getGenerativeModel(I.getAI(fb,{backend:new I.GoogleAIBackend()}),{model:'gemini-3.8-flash',generationConfig:{responseMimeType:'application/json'}});
-const fai={json:async p=>JSON.parse((await gem.generateContent(p)).response.text())};
+const gem=I.getGenerativeModel(I.getAI(fb,{backend:new I.GoogleAIBackend()}),{model:'gemini-3.8-flash',generationConfig:{responseMimeType:'application/json',thinkingConfig:{thinkingLevel:'LOW'}}});
+const fai={json:async p=>{for(let t=0;;t++)try{const r=await gem.generateContentStream(p);let out='';for await(const c of r.stream)out+=c.text();return JSON.parse(out)}catch(e){if(t>=1)throw e}}};
 const app=document.getElementById('app'),SEG=['','الرهان','اهبدها','حقيقة بس غريب','صرفها','الخريطة','الضربة القاضية'];
 let db,ai,me,code,R,P={},key='';
 const h=(tag,text,fn,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(fn)e.onclick=fn;if(cls)e.className=cls;app.append(e);return e};
