@@ -24,8 +24,9 @@ const fs=F.getFirestore(fb),auth=U.getAuth(fb),OWNER='yzalmutairi305@gmail.com';
 const wrap=s=>({id:s.id,exists:s.exists(),data:()=>s.data()}),list=q=>({docs:q.docs.map(wrap)});
 const fdb={doc:p=>{const r=F.doc(fs,p);return{get:async()=>wrap(await F.getDoc(r)),set:v=>F.setDoc(r,v),update:v=>F.updateDoc(r,v),onSnapshot:(f,e)=>F.onSnapshot(r,s=>f(wrap(s)),e)}},
   collection:p=>{const r=F.collection(fs,p);return{get:async()=>list(await F.getDocs(r)),onSnapshot:(f,e)=>F.onSnapshot(r,q=>f(list(q)),e)}}};
-const gem=I.getGenerativeModel(I.getAI(fb,{backend:new I.GoogleAIBackend()}),{model:'gemini-3.8-flash',generationConfig:{responseMimeType:'application/json',thinkingConfig:{thinkingLevel:'LOW'}}});
-const fai={json:async p=>{for(let t=0;;t++)try{const r=await gem.generateContentStream(p);let out='';for await(const c of r.stream)out+=c.text();return JSON.parse(out)}catch(e){if(t>=1)throw e}}};
+const AI=I.getAI(fb,{backend:new I.GoogleAIBackend()});
+const gems=['gemini-3.8-flash','gemini-3.5-flash-lite'].map(model=>I.getGenerativeModel(AI,{model,generationConfig:{responseMimeType:'application/json'}}));
+const fai={json:async p=>{let err;for(const gem of gems)try{const r=await gem.generateContentStream(p);let out='';for await(const c of r.stream)out+=c.text();return JSON.parse(out)}catch(e){err=e}throw err}};
 const app=document.getElementById('app'),SEG=['','الرهان','اهبدها','حقيقة بس غريب','صرفها','الخريطة','الضربة القاضية'];
 let db,ai,me,code,R,P={},key='';
 const h=(tag,text,fn,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(fn)e.onclick=fn;if(cls)e.className=cls;app.append(e);return e};
@@ -100,13 +101,16 @@ const SPEC={
  final:[5,'{"cat","q","c":[4 خيارات متقاربة],"a"} سؤال صعب فعلاً يحتاج معرفة عميقة، بدون معلومات شائعة',x=>isQ(x)&&x.cat]};
 async function refill(k,bank){
   const [count,shape,ok]=SPEC[k];
-  const rules='العربية واضحة، كل سؤال جملة قصيرة مفهومة من أول مرة وله جواب صحيح واحد. حقائق مؤكدة فقط، لا بديهيات.';
-  const draft=await ai.json(`ولّد ${count} عناصر لمسابقة شباب سعوديين. ${rules}\nشكل العنصر: ${shape}\nلا تكرر أياً من: ${JSON.stringify(bank[k].map(txt))}\nأرجع JSON فقط: {"items":[...]}`);
-  const checked=await ai.json(`راجع هذه العناصر بدقة. احذف أي عنصر معلومته غير مؤكدة أو فيه أكثر من جواب أو صياغته غامضة، وصحح فهرس a والترتيب عند الحاجة. ${rules}\nأرجع JSON بنفس البنية فقط:\n${JSON.stringify(draft)}`);
+  const d=await ai.json(`ولّد ${count} عناصر لمسابقة شباب سعوديين. العربية واضحة، كل سؤال جملة قصيرة مفهومة من أول مرة وله جواب صحيح واحد. حقائق مؤكدة فقط، لا بديهيات. راجع كل عنصر وفهرس الجواب قبل الإرسال.\nشكل العنصر: ${shape}\nلا تكرر أياً من: ${JSON.stringify(bank[k].map(txt))}\nأرجع JSON فقط: {"items":[...]}`);
+  let items=Array.isArray(d)?d:d.items||[];
+  if(k==='excuse')items=items.map(x=>typeof x==='string'?x:x&&Object.values(x).find(v=>typeof v==='string'));
   const have=new Set(bank[k].map(head));
-  const add=(checked.items||[]).filter(x=>x&&ok(x)&&!have.has(head(x)));
-  bank[k]=[...bank[k],...add];
-  await db.doc('bank/'+k).set({items:bank[k]});
+  const add=items.filter(x=>x&&ok(x)&&!have.has(head(x)));
+  if(!add.length)throw Error('ما طلع ولا عنصر صالح');
+  const all=[...bank[k],...add];
+  await db.doc('bank/'+k).set({items:all});
+  bank[k]=all;
+  return add.length;
 }
 async function admin(){
   try{
@@ -121,11 +125,12 @@ async function panel(msg){
   app.textContent='';h('h1','بنك الأسئلة');if(msg)h('p',msg);
   KEYS.forEach((k,i)=>{const left=bank[k].filter(x=>!seen.has(head(x))).length;
     h('div',`${SEG[i+1]}: باقي ${left} من ${bank[k].length} (تكفي ${Math.floor(left/need(k,5))} مباراة)`,null,'row');
+    const st=h('p','');
+    h('button','عبّي '+SEG[i+1],async ev=>{const b=ev.target;b.disabled=true;st.textContent='نعبّي… لا تقفل الصفحة';
+      try{const n=await refill(k,bank);await panel(`انضاف ${n} في ${SEG[i+1]}`)}
+      catch(e){b.disabled=false;st.textContent='الخطأ: '+(e.message||e.code||e)}},'go');
     h('button','عرض وحذف',()=>{app.textContent='';h('h2',SEG[i+1]);h('button','رجوع',()=>panel());
       bank[k].forEach(x=>{h('p',txt(x));h('button','احذف',async ev=>{try{bank[k]=bank[k].filter(y=>y!==x);await db.doc('bank/'+k).set({items:bank[k]});ev.target.disabled=true;ev.target.textContent='انحذف'}catch(e){fail(e)}})})})});
-  h('button','عبّي البنك',async ev=>{const b=ev.target;b.disabled=true;let bad=0;
-    for(const [i,k] of KEYS.entries()){b.textContent=`نعبّي ${SEG[i+1]}… (${i+1} من 6) لا تقفل الصفحة`;try{await refill(k,bank)}catch(e){bad++;console.error(e)}}
-    await panel(bad?`ما تعبّت ${bad} فقرات، انتظر دقيقة واضغط مرة ثانية`:'تمت التعبئة')},'go');
   h('button','القائمة الرئيسية',()=>location.reload());
 }
 
