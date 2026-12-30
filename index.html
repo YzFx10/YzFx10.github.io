@@ -17,10 +17,10 @@ button.on{border-color:var(--hi);border-width:4px}button.ok{border-color:var(--o
 <script type="module">
 const V='https://www.gstatic.com/firebasejs/13.5.1/firebase-';
 const SITE_KEY='6LfWVlQuAAAAAHanD0zirnhBa6_vG3J9owDXnOUQ';
-const [A,C,F,I]=await Promise.all(['app','app-check','firestore','ai'].map(n=>import(V+n+'.js')));
+const [A,C,F,I,U]=await Promise.all(['app','app-check','firestore','ai','auth'].map(n=>import(V+n+'.js')));
 const fb=A.initializeApp({apiKey:"AIzaSyCg1c8OvEHmtK_7JiBX7EHJQJsVNJQ2Ujg",authDomain:"at7daak.firebaseapp.com",projectId:"at7daak",storageBucket:"at7daak.firebasestorage.app",messagingSenderId:"50888156404",appId:"1:50888156404:web:2d3704005c76322b88eaa1"});
 C.initializeAppCheck(fb,{provider:new C.ReCaptchaEnterpriseProvider(SITE_KEY),isTokenAutoRefreshEnabled:true});
-const fs=F.getFirestore(fb);
+const fs=F.getFirestore(fb),auth=U.getAuth(fb),OWNER='yzalmutairi305@gmail.com';
 const wrap=s=>({id:s.id,exists:s.exists(),data:()=>s.data()}),list=q=>({docs:q.docs.map(wrap)});
 const fdb={doc:p=>{const r=F.doc(fs,p);return{get:async()=>wrap(await F.getDoc(r)),set:v=>F.setDoc(r,v),update:v=>F.updateDoc(r,v),onSnapshot:(f,e)=>F.onSnapshot(r,s=>f(wrap(s)),e)}},
   collection:p=>{const r=F.collection(fs,p);return{get:async()=>list(await F.getDocs(r)),onSnapshot:(f,e)=>F.onSnapshot(r,q=>f(list(q)),e)}}};
@@ -41,6 +41,7 @@ async function start(){
   app.textContent='';
   h('h1','تحدي الشباب');
   const name=input('اسمك'),pin=input('رمزك السري (4 أرقام)','numeric');
+  try{name.value=localStorage.getItem('nm')||''}catch{}
   const room=input('كود الغرفة (للمنضمين)','numeric');
   const n=h('select');[4,5].forEach(v=>n.add(new Option(v+' أسئلة في فقرة الرهان',v)));
   const login=async()=>{
@@ -49,7 +50,7 @@ async function start(){
     const id=await hex(nm),ref=db.doc('profiles/'+id),s=await ref.get(),ph=await hex(nm+pin.value);
     if(s.exists&&s.data().pin!==ph)throw Error('الرمز غلط لهذا الاسم');
     if(!s.exists)await ref.set({name:nm,pin:ph,games:0,total:0,seg:{}});
-    me={id,name:nm};
+    me={id,name:nm};try{localStorage.setItem('nm',nm)}catch{}
   };
   h('button','انضم للغرفة',async()=>{try{await login();code=room.value.trim();
     if(!(await db.doc('rooms/'+code).get()).exists)throw Error('الكود غير موجود');await enter()}catch(e){fail(e)}},'go');
@@ -58,6 +59,7 @@ async function start(){
     code=String(1000+Math.floor(Math.random()*9000));
     await db.doc('rooms/'+code).set({host:me.id,steps:[],n:+n.value,i:-1,reveal:false,scores:{},names:{},stats:{},opts:[],note:''});await enter()
   }catch(e){b.disabled=false;b.textContent='أنا المضيف، أنشئ غرفة';fail(e)}});
+  if(location.hash==='#admin')h('button','لوحة المؤسس',admin);
   h('button','الصدارة وإحصائياتي',async()=>{try{
     const all=(await db.collection('profiles').get()).docs.map(d=>d.data()).sort((a,b)=>b.total-a.total);
     h('h2','الصدارة على مدار اللعبة');
@@ -68,39 +70,65 @@ async function start(){
 
 const txt=x=>typeof x==='string'?x:x.q+(x.order?' '+x.order.join('، '):' = '+(Array.isArray(x.c)?x.c[x.a]:x.a));
 const norm=t=>t.replace(/[^\p{L}\p{N}]/gu,'');
-async function begin(ev){const b=ev.target;b.disabled=true;b.textContent='نجهز الأسئلة… انتظر';
+const KEYS=['bet','bluff','weird','excuse','geo','final'];
+const need=(k,n)=>({bet:n,bluff:2,weird:3,excuse:2,geo:2,final:1})[k];
+const head=x=>norm(txt(x).split(' = ')[0]);
+const loadBank=async()=>{const out={};(await Promise.all(KEYS.map(k=>db.doc('bank/'+k).get()))).forEach((d,i)=>out[KEYS[i]]=d.exists?d.data().items:[]);return out};
+async function begin(ev){const b=ev.target,label=b.textContent;b.disabled=true;b.textContent='نجهز الأسئلة…';
   try{const ids=Object.keys(P),ps=await Promise.all(ids.map(i=>db.doc('profiles/'+i).get()));
-    const seen={};ps.forEach(p=>Object.entries(p.data().seen||{}).forEach(([k,v])=>(seen[k]=seen[k]||[]).push(...v)));
-    const all=new Set(Object.values(seen).flat().map(t=>norm(t.split(' = ')[0])));
-    let g,used;
-    for(let t=0;t<3&&!g;t++){const x=await makeGame(R.n,seen);
-      used={1:x.bet,2:x.bluff,3:x.weird,4:x.excuse,5:x.geo,6:[x.final]};
-      if(!Object.values(used).flat().some(q=>all.has(norm(txt(q).split(' = ')[0]))))g=x}
-    if(!g)throw Error('ما لقينا أسئلة جديدة، جرب مرة ثانية');
+    const all=new Set(ps.flatMap(p=>Object.values(p.data().seen||{}).flat()).map(t=>norm(t.split(' = ')[0])));
+    const bank=await loadBank(),g={},used={};
+    KEYS.forEach((k,i)=>{const pick=mix(bank[k].filter(x=>!all.has(head(x)))).slice(0,need(k,R.n));
+      if(pick.length<need(k,R.n))throw Error('أسئلة فقرة '+SEG[i+1]+' خلصت من البنك، كلّم المؤسس يعبّيه');
+      g[k]=used[i+1]=pick});
+    g.final=g.final[0];
     await Promise.all(ids.map((id,n)=>{const old={...(ps[n].data().seen||{})};
-      for(const k in used)old[k]=[...(old[k]||[]),...used[k].map(txt)].slice(-300);
+      for(const k in used)old[k]=[...(old[k]||[]),...used[k].map(txt)].slice(-600);
       return db.doc('profiles/'+id).update({seen:old})}));
-    await db.doc('rooms/'+code).update({steps:toSteps(g),i:0,reveal:false});
-  }catch(e){b.disabled=false;b.textContent='ابدأ المسابقة';fail(e)}}
+    await Promise.all(ids.map(id=>db.doc(`rooms/${code}/players/${id}`).set({name:P[id].name,ans:{}})));
+    await db.doc('rooms/'+code).update({steps:toSteps(g),i:0,reveal:false,scores:{},names:{},stats:{},opts:[]});
+  }catch(e){b.disabled=false;b.textContent=label;fail(e)}}
 
-async function makeGame(n,seen){
-  const draft=await ai.json(`ولّد أسئلة مسابقة لشباب سعوديين بالعربية. مجالات عشوائية ومتنوعة (رياضة، علوم، جغرافيا، دين، ثقافة، أفلام وغيرها). المستوى سهل إلى متوسط، لا بديهيات، وبعضها فكاهي. استخدم فقط حقائق مؤكدة.
-كل سؤال جملة واحدة قصيرة وواضحة بعربية مفهومة، يفهمه القارئ من أول مرة، وله جواب صحيح واحد فقط. سهولة الفهم لا تعني سهولة الجواب.
-أسئلة weird: سؤال محدد ومباشر عن حقيقة واقعية مؤكدة جوابها مدهش وغير منطقي ظاهرياً، والخيارات الأربعة كلها من نفس النوع ومدهشة بنفس الدرجة.
-سؤال final: صعب فعلاً لأنه أهم سؤال، يحتاج معرفة عميقة، وخياراته متقاربة ومقنعة. ممنوع المعلومات الشائعة مثل العواصم ومقرات الشركات المشهورة.
-ممنوع تكرار أي سؤال أو موقف أو معلومة من هذه القائمة حتى بصياغة ثانية (مرتبة حسب رقم الفقرة): ${JSON.stringify(seen)}
-رقم العشوائية ${Math.random()}.
-أرجع JSON فقط:
-{"bet":[${n} من {"cat","q","c":[4 خيارات],"a":فهرس الصحيح}],
-"bluff":[2 من {"q":"سؤال جوابه غير معروف غالباً","a":"الجواب الصحيح القصير"}],
-"weird":[3 من {"q","c":[4 خيارات كلها غريبة بنفس الدرجة],"a"}],
-"excuse":[2 من "موقف محرج مع الأخوياء أو الأهل أو الشغل"],
-"geo":[2 من {"q":"رتب من الشرق للغرب (أو من الشمال للجنوب)","order":[4 دول أو ولايات بالترتيب الصحيح، متباعدة بوضوح]}],
-"final":{"cat","q","c":[4],"a"}}`);
-  const g=await ai.json(`راجع أسئلة المسابقة التالية بدقة. أعد صياغة أي سؤال غامض أو ركيك، واستبدل أي سؤال معلومته غير مؤكدة أو فيه أكثر من جواب صحيح، واستبدل سؤال final إذا كان سهلاً بسؤال صعب، وتأكد أن فهرس a وترتيب geo صحيحة. أرجع نفس بنية JSON وبنفس عدد العناصر، JSON فقط:
-${JSON.stringify(draft)}`);
-  return g;
+// لوحة المؤسس
+const isQ=x=>x&&x.q&&Array.isArray(x.c)&&x.c.length===4&&x.c[x.a]!=null;
+const SPEC={
+ bet:[12,'{"cat":"المجال","q","c":[4 خيارات],"a":فهرس الصحيح} ومجالات متنوعة (كرة قدم سعودية، علوم، جغرافيا، دين، ثقافة وغيرها)',x=>isQ(x)&&x.cat],
+ bluff:[8,'{"q":"سؤال جوابه غير معروف غالباً","a":"الجواب الصحيح القصير"}',x=>x.q&&x.a],
+ weird:[9,'{"q":"سؤال مباشر عن حقيقة واقعية جوابها مدهش","c":[4 خيارات كلها مدهشة بنفس الدرجة],"a"}',isQ],
+ excuse:[8,'نص: موقف محرج مع الأخوياء أو الأهل أو الشغل',x=>typeof x==='string'],
+ geo:[8,'{"q":"رتب من الشرق للغرب أو من الشمال للجنوب","order":[4 دول أو ولايات بالترتيب الصحيح، متباعدة بوضوح]}',x=>x.q&&x.order?.length===4],
+ final:[5,'{"cat","q","c":[4 خيارات متقاربة],"a"} سؤال صعب فعلاً يحتاج معرفة عميقة، بدون معلومات شائعة',x=>isQ(x)&&x.cat]};
+async function refill(k,bank){
+  const [count,shape,ok]=SPEC[k];
+  const rules='العربية واضحة، كل سؤال جملة قصيرة مفهومة من أول مرة وله جواب صحيح واحد. حقائق مؤكدة فقط، لا بديهيات.';
+  const draft=await ai.json(`ولّد ${count} عناصر لمسابقة شباب سعوديين. ${rules}\nشكل العنصر: ${shape}\nلا تكرر أياً من: ${JSON.stringify(bank[k].map(txt))}\nأرجع JSON فقط: {"items":[...]}`);
+  const checked=await ai.json(`راجع هذه العناصر بدقة. احذف أي عنصر معلومته غير مؤكدة أو فيه أكثر من جواب أو صياغته غامضة، وصحح فهرس a والترتيب عند الحاجة. ${rules}\nأرجع JSON بنفس البنية فقط:\n${JSON.stringify(draft)}`);
+  const have=new Set(bank[k].map(head));
+  const add=(checked.items||[]).filter(x=>x&&ok(x)&&!have.has(head(x)));
+  bank[k]=[...bank[k],...add];
+  await db.doc('bank/'+k).set({items:bank[k]});
 }
+async function admin(){
+  try{
+    if(auth.currentUser?.email!==OWNER){await U.signInWithPopup(auth,new U.GoogleAuthProvider());
+      if(auth.currentUser.email!==OWNER)throw Error('هذا الحساب مو حساب المؤسس')}
+    await panel();
+  }catch(e){fail(e)}
+}
+async function panel(msg){
+  const bank=await loadBank(),profs=(await db.collection('profiles').get()).docs.map(d=>d.data());
+  const seen=new Set(profs.flatMap(p=>Object.values(p.seen||{}).flat()).map(t=>norm(t.split(' = ')[0])));
+  app.textContent='';h('h1','بنك الأسئلة');if(msg)h('p',msg);
+  KEYS.forEach((k,i)=>{const left=bank[k].filter(x=>!seen.has(head(x))).length;
+    h('div',`${SEG[i+1]}: باقي ${left} من ${bank[k].length} (تكفي ${Math.floor(left/need(k,5))} مباراة)`,null,'row');
+    h('button','عرض وحذف',()=>{app.textContent='';h('h2',SEG[i+1]);h('button','رجوع',()=>panel());
+      bank[k].forEach(x=>{h('p',txt(x));h('button','احذف',async ev=>{try{bank[k]=bank[k].filter(y=>y!==x);await db.doc('bank/'+k).set({items:bank[k]});ev.target.disabled=true;ev.target.textContent='انحذف'}catch(e){fail(e)}})})})});
+  h('button','عبّي البنك',async ev=>{const b=ev.target;b.disabled=true;let bad=0;
+    for(const [i,k] of KEYS.entries()){b.textContent=`نعبّي ${SEG[i+1]}… (${i+1} من 6) لا تقفل الصفحة`;try{await refill(k,bank)}catch(e){bad++;console.error(e)}}
+    await panel(bad?`ما تعبّت ${bad} فقرات، انتظر دقيقة واضغط مرة ثانية`:'تمت التعبئة')},'go');
+  h('button','القائمة الرئيسية',()=>location.reload());
+}
+
 function toSteps(g){
   const S=[{s:1,t:'bet1',cats:g.bet.map(x=>x.cat)}];
   g.bet.forEach((x,k)=>S.push({s:1,t:'q',k,...x}));
@@ -133,7 +161,7 @@ function draw(){
   const st=R.steps[R.i];
   if(R.i<0){h('h1','الغرفة '+code);Object.values(P).forEach(p=>h('div',p.name,null,'row'));
     if(isHost())h('button','ابدأ المسابقة',begin,'go');else h('p','ننتظر المضيف');return}
-  if(!st){h('h1','النتيجة النهائية');board();return}
+  if(!st){h('h1','النتيجة النهائية');board();if(isHost())h('button','العب مرة ثانية',begin,'go');else h('p','إذا المضيف عاد المباراة بتبدأ عندك تلقائياً');h('button','القائمة الرئيسية',()=>location.reload());return}
   h('h2',SEG[st.s]);
   if(st.q&&st.t!=='bet6')h('p',st.q);
   if(R.reveal){reveal(st);board();if(isHost())h('button','التالي',next,'go');return}
