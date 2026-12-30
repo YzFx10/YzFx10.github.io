@@ -26,7 +26,7 @@ const fdb={doc:p=>{const r=F.doc(fs,p);return{get:async()=>wrap(await F.getDoc(r
   collection:p=>{const r=F.collection(fs,p);return{get:async()=>list(await F.getDocs(r)),onSnapshot:(f,e)=>F.onSnapshot(r,q=>f(list(q)),e)}}};
 const AI=I.getAI(fb,{backend:new I.GoogleAIBackend()});
 const gems=['gemini-3.8-flash','gemini-3.5-flash-lite'].map(model=>I.getGenerativeModel(AI,{model,generationConfig:{responseMimeType:'application/json'}}));
-const fai={json:async p=>{let err;for(const gem of gems)try{const r=await gem.generateContentStream(p);let out='';for await(const c of r.stream)out+=c.text();return JSON.parse(out)}catch(e){err=e}throw err}};
+const fai={json:async p=>{let err;for(const gem of gems)try{const r=await gem.generateContentStream(p);let out='';for await(const c of r.stream)out+=c.text();return JSON.parse(out.slice(out.search(/[[{]/),Math.max(out.lastIndexOf('}'),out.lastIndexOf(']'))+1))}catch(e){err=e}throw err}};
 const app=document.getElementById('app'),SEG=['','الرهان','اهبدها','حقيقة بس غريب','صرفها','الخريطة','الضربة القاضية'];
 let db,ai,me,code,R,P={},key='';
 const h=(tag,text,fn,cls)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(fn)e.onclick=fn;if(cls)e.className=cls;app.append(e);return e};
@@ -44,7 +44,6 @@ async function start(){
   const name=input('اسمك'),pin=input('رمزك السري (4 أرقام)','numeric');
   try{name.value=localStorage.getItem('nm')||''}catch{}
   const room=input('كود الغرفة (للمنضمين)','numeric');
-  const n=h('select');[4,5].forEach(v=>n.add(new Option(v+' أسئلة في فقرة الرهان',v)));
   const login=async()=>{
     const nm=name.value.trim();
     if(!nm||!/^\d{4}$/.test(pin.value))throw Error('اكتب اسمك ورمز من 4 أرقام');
@@ -58,7 +57,7 @@ async function start(){
   h('button','أنا المضيف، أنشئ غرفة',async ev=>{const b=ev.target;try{await login();if(!ai)throw Error('توليد الأسئلة غير متاح');
     b.disabled=true;b.textContent='ننشئ الغرفة…';
     code=String(1000+Math.floor(Math.random()*9000));
-    await db.doc('rooms/'+code).set({host:me.id,steps:[],n:+n.value,i:-1,reveal:false,scores:{},names:{},stats:{},opts:[],note:''});await enter()
+    await db.doc('rooms/'+code).set({host:me.id,steps:[],n:4,i:-1,reveal:false,scores:{},names:{},stats:{},opts:[],note:''});await enter()
   }catch(e){b.disabled=false;b.textContent='أنا المضيف، أنشئ غرفة';fail(e)}});
   if(location.hash==='#admin')h('button','لوحة المؤسس',admin);
   h('button','الصدارة وإحصائياتي',async()=>{try{
@@ -72,22 +71,32 @@ async function start(){
 const txt=x=>typeof x==='string'?x:x.q+(x.order?' '+x.order.join('، '):' = '+(Array.isArray(x.c)?x.c[x.a]:x.a));
 const norm=t=>t.replace(/[^\p{L}\p{N}]/gu,'');
 const KEYS=['bet','bluff','weird','excuse','geo','final'];
+let cfg;
 const need=(k,n)=>({bet:n,bluff:2,weird:3,excuse:2,geo:2,final:1})[k];
 const head=x=>norm(txt(x).split(' = ')[0]);
 const loadBank=async()=>{const out={};(await Promise.all(KEYS.map(k=>db.doc('bank/'+k).get()))).forEach((d,i)=>out[KEYS[i]]=d.exists?d.data().items:[]);return out};
+function options(){
+  cfg=cfg||R.cfg||Object.fromEntries(KEYS.map(k=>[k,need(k,4)]));
+  h('h2','الفقرات وعدد الأسئلة');
+  KEYS.forEach((k,i)=>{const sel=h('select');sel.add(new Option(SEG[i+1]+': بدونها',0));
+    (k==='final'?[1]:[1,2,3,4,5,6,7,8]).forEach(v=>sel.add(new Option(`${SEG[i+1]}: ${v===1?'سؤال واحد':v+' أسئلة'}`,v)));
+    sel.value=cfg[k];sel.onchange=()=>cfg[k]=+sel.value});
+}
 async function begin(ev){const b=ev.target,label=b.textContent;b.disabled=true;b.textContent='نجهز الأسئلة…';
-  try{const ids=Object.keys(P),ps=await Promise.all(ids.map(i=>db.doc('profiles/'+i).get()));
+  try{cfg=cfg||R.cfg||Object.fromEntries(KEYS.map(k=>[k,need(k,4)]));
+    if(!Object.values(cfg).some(v=>v>0))throw Error('اختر فقرة وحدة على الأقل');
+    const ids=Object.keys(P),ps=await Promise.all(ids.map(i=>db.doc('profiles/'+i).get()));
     const all=new Set(ps.flatMap(p=>Object.values(p.data().seen||{}).flat()).map(t=>norm(t.split(' = ')[0])));
     const bank=await loadBank(),g={},used={};
-    KEYS.forEach((k,i)=>{const pick=mix(bank[k].filter(x=>!all.has(head(x)))).slice(0,need(k,R.n));
-      if(pick.length<need(k,R.n))throw Error('أسئلة فقرة '+SEG[i+1]+' خلصت من البنك، كلّم المؤسس يعبّيه');
+    KEYS.forEach((k,i)=>{const pick=mix(bank[k].filter(x=>!all.has(head(x)))).slice(0,cfg[k]);
+      if(pick.length<cfg[k])throw Error('أسئلة فقرة '+SEG[i+1]+' خلصت من البنك، كلّم المؤسس يعبّيه');
       g[k]=used[i+1]=pick});
     g.final=g.final[0];
     await Promise.all(ids.map((id,n)=>{const old={...(ps[n].data().seen||{})};
       for(const k in used)old[k]=[...(old[k]||[]),...used[k].map(txt)].slice(-600);
       return db.doc('profiles/'+id).update({seen:old})}));
     await Promise.all(ids.map(id=>db.doc(`rooms/${code}/players/${id}`).set({name:P[id].name,ans:{}})));
-    await db.doc('rooms/'+code).update({steps:toSteps(g),i:0,reveal:false,scores:{},names:{},stats:{},opts:[]});
+    await db.doc('rooms/'+code).update({cfg,steps:toSteps(g),i:0,reveal:false,scores:{},names:{},stats:{},opts:[]});
   }catch(e){b.disabled=false;b.textContent=label;fail(e)}}
 
 // لوحة المؤسس
@@ -99,14 +108,40 @@ const SPEC={
  excuse:[8,'نص: موقف محرج مع الأخوياء أو الأهل أو الشغل',x=>typeof x==='string'],
  geo:[8,'{"q":"رتب من الشرق للغرب أو من الشمال للجنوب","order":[4 دول أو ولايات بالترتيب الصحيح، متباعدة بوضوح]}',x=>x.q&&x.order?.length===4],
  final:[5,'{"cat","q","c":[4 خيارات متقاربة],"a"} سؤال صعب فعلاً يحتاج معرفة عميقة، بدون معلومات شائعة',x=>isQ(x)&&x.cat]};
+const toNum=v=>String(v).replace(/[٠-٩]/g,d=>'٠١٢٣٤٥٦٧٨٩'.indexOf(d)).trim();
+function fix(k,x){
+  if(k==='excuse')return typeof x==='string'?x:x&&Object.values(x).find(v=>typeof v==='string');
+  if(!x)return null;
+  const q=x.q||x.question||x['السؤال'];
+  if(k==='geo'){const order=x.order||x.items||x.answer;return Array.isArray(order)&&order.length>=4?{q:q||'رتب حسب المطلوب',order:order.slice(0,4).map(String)}:null}
+  let a=x.a??x.answer??x.correct??x['الجواب'];
+  if(!q||a==null)return null;
+  if(k==='bluff')return {q,a:String(a)};
+  let c=x.c||x.choices||x.options||x['الخيارات'];
+  if(c&&!Array.isArray(c))c=Object.values(c);
+  if(!c)return null;
+  c=c.map(String);
+  const t=toNum(a);
+  let i=typeof a==='number'?a:c.findIndex(v=>norm(toNum(v))===norm(t));
+  if(i<0&&/^\d$/.test(t))i=+t;
+  if(i<0)i=['a','b','c','d'].indexOf(t.toLowerCase());
+  if(i<0)i=['أ','ب','ج','د'].indexOf(t);
+  const right=c[i];
+  if(right==null)return null;
+  const others=c.filter((v,j)=>j!==i&&v!==right).slice(0,3);
+  if(others.length<3)return null;
+  const mixed=mix([right,...others]);
+  return {q,c:mixed,a:mixed.indexOf(right),cat:x.cat||x.category||'منوعات'};
+}
+const findList=d=>Array.isArray(d)?d:d&&(d.items||Object.values(d).find(Array.isArray)||(d.q?[d]:[]))||[];
 async function refill(k,bank){
-  const [count,shape,ok]=SPEC[k];
-  const d=await ai.json(`ولّد ${count} عناصر لمسابقة شباب سعوديين. العربية واضحة، كل سؤال جملة قصيرة مفهومة من أول مرة وله جواب صحيح واحد. حقائق مؤكدة فقط، لا بديهيات. راجع كل عنصر وفهرس الجواب قبل الإرسال.\nشكل العنصر: ${shape}\nلا تكرر أياً من: ${JSON.stringify(bank[k].map(txt))}\nأرجع JSON فقط: {"items":[...]}`);
-  let items=Array.isArray(d)?d:d.items||[];
-  if(k==='excuse')items=items.map(x=>typeof x==='string'?x:x&&Object.values(x).find(v=>typeof v==='string'));
+  const [count,shape]=SPEC[k];
+  const prompt=`ولّد ${count} عناصر لمسابقة شباب سعوديين. العربية واضحة، كل سؤال جملة قصيرة مفهومة من أول مرة وله جواب صحيح واحد. حقائق مؤكدة فقط، لا بديهيات.\nشكل العنصر: ${shape}\nالمفاتيح بالإنجليزي مثل الشكل بالضبط، و c قائمة من 4 نصوص، و a رقم من 0 إلى 3.\nلا تكرر أياً من: ${JSON.stringify(bank[k].map(txt))}\nأرجع JSON فقط: {"items":[...]}`;
+  let items=[],raw='';
+  for(let t=0;t<2&&!items.length;t++){const d=await ai.json(prompt);raw=JSON.stringify(d).slice(0,300);items=findList(d).map(x=>fix(k,x)).filter(Boolean)}
   const have=new Set(bank[k].map(head));
-  const add=items.filter(x=>x&&ok(x)&&!have.has(head(x)));
-  if(!add.length)throw Error('ما طلع ولا عنصر صالح');
+  const add=items.filter(x=>!have.has(head(x)));
+  if(!add.length)throw Error(items.length?'كل الأسئلة مكررة، اضغط مرة ثانية':'رد غير مفهوم: '+raw);
   const all=[...bank[k],...add];
   await db.doc('bank/'+k).set({items:all});
   bank[k]=all;
@@ -135,13 +170,13 @@ async function panel(msg){
 }
 
 function toSteps(g){
-  const S=[{s:1,t:'bet1',cats:g.bet.map(x=>x.cat)}];
+  const S=g.bet.length?[{s:1,t:'bet1',cats:g.bet.map(x=>x.cat)}]:[];
   g.bet.forEach((x,k)=>S.push({s:1,t:'q',k,...x}));
   g.bluff.forEach(x=>S.push({s:2,t:'write',...x},{s:2,t:'vote',...x}));
   g.weird.forEach(x=>S.push({s:3,t:'q',...x}));
   g.excuse.forEach(q=>S.push({s:4,t:'write',q},{s:4,t:'vote',q}));
   g.geo.forEach(x=>S.push({s:5,t:'order',...x,items:mix(x.order)}));
-  S.push({s:6,t:'bet6',cat:g.final.cat},{s:6,t:'q',...g.final});
+  if(g.final)S.push({s:6,t:'bet6',cat:g.final.cat},{s:6,t:'q',...g.final});
   return S;
 }
 
@@ -165,8 +200,8 @@ function draw(){
   key=k;app.textContent='';
   const st=R.steps[R.i];
   if(R.i<0){h('h1','الغرفة '+code);Object.values(P).forEach(p=>h('div',p.name,null,'row'));
-    if(isHost())h('button','ابدأ المسابقة',begin,'go');else h('p','ننتظر المضيف');return}
-  if(!st){h('h1','النتيجة النهائية');board();if(isHost())h('button','العب مرة ثانية',begin,'go');else h('p','إذا المضيف عاد المباراة بتبدأ عندك تلقائياً');h('button','القائمة الرئيسية',()=>location.reload());return}
+    if(isHost()){options();h('button','ابدأ المسابقة',begin,'go')}else h('p','ننتظر المضيف');return}
+  if(!st){h('h1','النتيجة النهائية');board();if(isHost()){options();h('button','العب مرة ثانية',begin,'go')}else h('p','إذا المضيف عاد المباراة بتبدأ عندك تلقائياً');h('button','القائمة الرئيسية',()=>location.reload());return}
   h('h2',SEG[st.s]);
   if(st.q&&st.t!=='bet6')h('p',st.q);
   if(R.reveal){reveal(st);board();if(isHost())h('button','التالي',next,'go');return}
